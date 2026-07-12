@@ -1,0 +1,10 @@
+{
+  "name": "html-change-checker",
+  "version": "1.0.0",
+  "description": "Checks a website for HTML changes on a schedule",
+  "type": "module",
+  "main": "check.js",
+  "scripts": {
+    "check": "node check.js"
+  }
+}
