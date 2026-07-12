@@ -6,5 +6,8 @@
   "main": "check.js",
   "scripts": {
     "check": "node check.js"
+  },
+  "dependencies": {
+    "nodemailer": "^6.9.14"
   }
 }
