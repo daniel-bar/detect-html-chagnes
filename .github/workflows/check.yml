@@ -2,8 +2,8 @@ name: Check HTML for changes
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # every 6 hours
-  workflow_dispatch:         # lets you trigger it manually from the Actions tab
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,10 +20,15 @@ jobs:
         with:
           node-version: 20
 
+      - name: Install dependencies
+        run: npm install
+
       - name: Run check
         env:
           CHECK_URL: ${{ vars.CHECK_URL }}
-          NTFY_TOPIC: ${{ vars.NTFY_TOPIC }}
+          EMAIL_TO: ${{ vars.EMAIL_TO }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
         run: node check.js
 
       - name: Commit changes if any
