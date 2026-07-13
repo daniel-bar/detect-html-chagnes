@@ -1,23 +1,47 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
-import { createHash } from "crypto";
 import nodemailer from "nodemailer";
+import * as cheerio from "cheerio";
 
 // ---- CONFIG ----
 const URL = process.env.CHECK_URL;
 const EMAIL_TO = process.env.EMAIL_TO;
-const EMAIL_FROM = process.env.EMAIL_FROM;       // your Gmail address
-const EMAIL_PASS = process.env.EMAIL_PASS;       // Gmail App Password (not your real password)
+const EMAIL_FROM = process.env.EMAIL_FROM;
+const EMAIL_PASS = process.env.EMAIL_PASS;
 const STATE_DIR = "state";
-const HASH_FILE = `${STATE_DIR}/last-hash.txt`;
-const SNAPSHOT_FILE = `${STATE_DIR}/last-snapshot.html`;
+const EVENTS_FILE = `${STATE_DIR}/events.json`;
 
 if (!URL) {
   console.error("Missing CHECK_URL env var.");
   process.exit(1);
 }
 
-function hash(content) {
-  return createHash("sha256").update(content).digest("hex");
+// Extract unique events by the "id" query param in ticket links.
+// Each event's link appears more than once (desktop/mobile, icon link),
+// so we dedupe by id and merge all distinct visible text we find for it.
+function extractEvents(html) {
+  const $ = cheerio.load(html);
+  const map = new Map();
+
+  $('a[href*="tickets.comedybar.net"]').each((_, el) => {
+    const href = $(el).attr("href");
+    if (!href) return;
+    const match = href.match(/[?&]id=(\d+)/);
+    if (!match) return;
+    const id = match[1];
+    const text = $(el).text().trim();
+    if (!text) return; // skip icon-only links with no text
+
+    if (!map.has(id)) map.set(id, new Set());
+    map.get(id).add(text);
+  });
+
+  const events = {};
+  for (const [id, textsSet] of map.entries()) {
+    // dedupe repeated identical texts (desktop/mobile duplicates), keep order
+    const texts = [...textsSet];
+    events[id] = texts.join(" | ");
+  }
+  return events;
 }
 
 async function sendEmail(subject, text) {
@@ -28,19 +52,11 @@ async function sendEmail(subject, text) {
 
   const transporter = nodemailer.createTransport({
     service: "gmail",
-    auth: {
-      user: EMAIL_FROM,
-      pass: EMAIL_PASS,
-    },
+    auth: { user: EMAIL_FROM, pass: EMAIL_PASS },
   });
 
   try {
-    await transporter.sendMail({
-      from: EMAIL_FROM,
-      to: EMAIL_TO,
-      subject,
-      text,
-    });
+    await transporter.sendMail({ from: EMAIL_FROM, to: EMAIL_TO, subject, text });
     console.log("Email sent.");
   } catch (e) {
     console.error("Email failed:", e.message);
@@ -59,32 +75,51 @@ async function main() {
   }
 
   const html = await res.text();
-  const currentHash = hash(html);
+  const currentEvents = extractEvents(html);
+  const currentIds = Object.keys(currentEvents);
+  console.log(`Found ${currentIds.length} event(s) on the page.`);
 
   if (!existsSync(STATE_DIR)) mkdirSync(STATE_DIR);
 
-  let previousHash = null;
-  if (existsSync(HASH_FILE)) {
-    previousHash = readFileSync(HASH_FILE, "utf-8").trim();
+  let previousEvents = null;
+  if (existsSync(EVENTS_FILE)) {
+    previousEvents = JSON.parse(readFileSync(EVENTS_FILE, "utf-8"));
   }
 
-  if (previousHash === null) {
-    console.log("No previous snapshot found. Saving baseline.");
-    writeFileSync(HASH_FILE, currentHash);
-    writeFileSync(SNAPSHOT_FILE, html);
-    return; // no email on first run, nothing to compare yet
+  if (previousEvents === null) {
+    console.log("No previous state found. Saving baseline.");
+    writeFileSync(EVENTS_FILE, JSON.stringify(currentEvents, null, 2));
+    return; // no email on first run
   }
 
-  if (currentHash !== previousHash) {
-    console.log("Change detected!");
-    writeFileSync(HASH_FILE, currentHash);
-    writeFileSync(SNAPSHOT_FILE, html);
-    await sendEmail(
-      `Change detected: ${URL}`,
-      `The page ${URL} has changed.\n\nCheck it out: ${URL}\n\nA snapshot was committed to the repo under state/last-snapshot.html.`
-    );
+  const previousIds = Object.keys(previousEvents);
+  const addedIds = currentIds.filter((id) => !previousIds.includes(id));
+  const removedIds = previousIds.filter((id) => !currentIds.includes(id));
+
+  if (addedIds.length > 0 || removedIds.length > 0) {
+    console.log("List change detected!");
+
+    let body = `Event list changed on ${URL}\n\n`;
+
+    if (addedIds.length > 0) {
+      body += "ADDED:\n";
+      addedIds.forEach((id) => {
+        body += `+ [${id}] ${currentEvents[id]}\n`;
+      });
+      body += "\n";
+    }
+
+    if (removedIds.length > 0) {
+      body += "REMOVED:\n";
+      removedIds.forEach((id) => {
+        body += `- [${id}] ${previousEvents[id]}\n`;
+      });
+    }
+
+    writeFileSync(EVENTS_FILE, JSON.stringify(currentEvents, null, 2));
+    await sendEmail(`Event list changed: ${URL}`, body);
   } else {
-    console.log("No change.");
+    console.log("No change in event list.");
   }
 }
 
