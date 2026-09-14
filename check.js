@@ -92,34 +92,29 @@ async function main() {
     return; // no email on first run
   }
 
-  const previousIds = Object.keys(previousEvents);
+    const previousIds = Object.keys(previousEvents);
   const addedIds = currentIds.filter((id) => !previousIds.includes(id));
   const removedIds = previousIds.filter((id) => !currentIds.includes(id));
 
-  if (addedIds.length > 0 || removedIds.length > 0) {
-    console.log("List change detected!");
+  // Always save the new state and log removals, but only email on additions
+  writeFileSync(EVENTS_FILE, JSON.stringify(currentEvents, null, 2));
 
-    let body = `Event list changed on ${URL}\n\n`;
+  if (removedIds.length > 0) {
+    console.log("Removed (not emailed):");
+    removedIds.forEach((id) => console.log(`- [${id}] ${previousEvents[id]}`));
+  }
 
-    if (addedIds.length > 0) {
-      body += "ADDED:\n";
-      addedIds.forEach((id) => {
-        body += `+ [${id}] ${currentEvents[id]}\n`;
-      });
-      body += "\n";
-    }
+  if (addedIds.length > 0) {
+    console.log("New item(s) detected!");
 
-    if (removedIds.length > 0) {
-      body += "REMOVED:\n";
-      removedIds.forEach((id) => {
-        body += `- [${id}] ${previousEvents[id]}\n`;
-      });
-    }
+    let body = `New event(s) added on ${URL}\n\n`;
+    addedIds.forEach((id) => {
+      body += `+ [${id}] ${currentEvents[id]}\n`;
+    });
 
-    writeFileSync(EVENTS_FILE, JSON.stringify(currentEvents, null, 2));
-    await sendEmail(`Event list changed: ${URL}`, body);
+    await sendEmail(`New event(s): ${URL}`, body);
   } else {
-    console.log("No change in event list.");
+    console.log("No new items.");
   }
 }
 
